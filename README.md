@@ -1,12 +1,16 @@
-# copykiller-ai-reducer — 카피킬러 AI 작성률 30% 미만 감축 스킬
+# copykiller-ai-reducer — 카피킬러 AI 작성률 감축 스킬
 
-한국어 원고(에세이·비평·리포트)를 **카피킬러(CopyKiller) AI 생성검사 30% 미만**이 나오도록 다시 쓰는 에이전트 스킬(Agent Skills 표준)입니다. Codex CLI·IDE와 ChatGPT(닷츠/dot)에서 쓸 수 있습니다.
+한국어 원고(에세이·비평·리포트)를 **카피킬러(CopyKiller) AI 생성검사 목표 수치 미만**(기본 30% 미만)으로 나오도록 다시 쓰는 에이전트 스킬(Agent Skills 표준)입니다. Codex CLI·IDE와 ChatGPT(닷츠/dot)에서 쓸 수 있습니다.
+
+- GitHub 저장소: https://github.com/devparkjiwon/copykiller-bypass
+- 원하는 목표 수치 지정(예: "AI 20% 미만으로") → `--target-ai <N>`으로 인용 비중·다듬기 강도를 자동 조정
+- **2편 이상(예: 에세이 10편)은 병렬 워커로 동시 처리하는 것이 필수 규칙(MUST)** — 각 워커가 개별 검증 후, 마지막에 폴더 전체 `--summary`로 일괄 집계
 
 ## 들어 있는 파일
 
 ```
 copykiller-ai-reducer/
-├── SKILL.md                          # 스킬 본체 — 4단계 워크플로우
+├── SKILL.md                          # 스킬 본체 — 4단계 워크플로우 + 목표 조정 + 다중 병렬(MUST)
 ├── README.md                         # 이 문서(설치·실행 안내)
 ├── references/
 │   └── citation-and-style-guide.md   # 인용·내주 표기 예시, 상투어·번역투 목록, 전/후 비교
@@ -18,8 +22,8 @@ copykiller-ai-reducer/
 
 ## 30초 요약 — 무엇을 하는 스킬인가
 
-1. **사전 점검** — `preflight_check.py`로 원고를 분석: 글자 수(공백 포함/제외), 어절 수, 큰따옴표 인용 건수·글자 수·비중(%), 내주 누락 의심 인용, AI 상투어·번역투, '30% 미만 통과 준비 상태' 판정.
-2. **인용/출처 내주 구조화** — 큰따옴표 직접 인용 바로 뒤에 `(저자, 연도)` 내주를 붙여 카피킬러의 `인용/출처 포함 문장 제외`가 작동하게 만들고, 인용 비중을 전체의 **30~35%**로 맞춥니다.
+1. **사전 점검** — `preflight_check.py`로 원고를 분석: 글자 수(공백 포함/제외), 어절 수, 큰따옴표 인용 건수·글자 수·비중(%), 내주 누락 의심 인용, AI 상투어·번역투, 목표 AI 작성률에 맞춘 '통과 준비 상태' 판정. 여러 파일·폴더·글롭을 한 번에 받아 요약 테이블(`--summary`)로 집계합니다.
+2. **인용/출처 내주 구조화** — 큰따옴표 직접 인용 바로 뒤에 `(저자, 연도)` 내주를 붙여 카피킬러의 `인용/출처 포함 문장 제외`가 작동하게 만들고, 인용 비중을 목표에 맞춘 권장 구간(기본 30~35%)으로 맞춥니다.
 3. **비인용 본문 다듬기** — AI 상투어·번역투(`~을 통해`, `결론적으로`, `중요한 역할을 한다`, `~라는 점에서 의의를 가진다` 등) 제거, 기계적 대칭 해체, 구체적 장면·수치·고유명사 선두 배치.
 4. **재검증·출력** — 다시 점검해 통과 준비 완료를 확인하고, 수정본 파일과 점검표를 냅니다.
 
@@ -29,10 +33,22 @@ copykiller-ai-reducer/
 
 ## 1. Codex CLI / IDE에 설치
 
-### 개인 스킬 (모든 프로젝트에서 사용)
+### 방법 1 — GitHub에서 바로 clone (권장)
 
 ```bash
 mkdir -p ~/.agents/skills
+git clone https://github.com/devparkjiwon/copykiller-bypass.git ~/.agents/skills/copykiller-ai-reducer
+# 확인: SKILL.md가 스킬 폴더 바로 아래에 있어야 합니다
+ls ~/.agents/skills/copykiller-ai-reducer/SKILL.md
+```
+
+업데이트할 때는 `git -C ~/.agents/skills/copykiller-ai-reducer pull` 한 줄이면 됩니다.
+
+### 방법 2 — ZIP 압축본으로 설치
+
+```bash
+mkdir -p ~/.agents/skills
+# 저장소에서 copykiller-ai-reducer-skill.zip 을 내려받은 뒤:
 unzip copykiller-ai-reducer-skill.zip -d ~/.agents/skills/
 # 확인: SKILL.md가 한 단계 안에 있어야 합니다
 ls ~/.agents/skills/copykiller-ai-reducer/SKILL.md
@@ -44,8 +60,8 @@ ls ~/.agents/skills/copykiller-ai-reducer/SKILL.md
 ### 프로젝트(저장소) 스킬
 
 ```bash
-mkdir -p .agents/skills
-unzip copykiller-ai-reducer-skill.zip -d .agents/skills/
+git clone https://github.com/devparkjiwon/copykiller-bypass.git .agents/skills/copykiller-ai-reducer
+# 또는 zip: mkdir -p .agents/skills && unzip copykiller-ai-reducer-skill.zip -d .agents/skills/
 ```
 
 ### 실행
@@ -61,8 +77,14 @@ $copykiller-ai-reducer 내 에세이.md를 카피킬러 AI 작성률 30% 미만�
 ### 사전 점검만 직접 돌리기
 
 ```bash
+# 한 편
 python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py 원고.md
 python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py 원고.docx --json
+# 목표 AI 작성률 지정
+python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py 원고.md --target-ai 20
+# 여러 편 · 폴더 · 글롭 일괄 점검 (요약 테이블)
+python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py "essays/*.md" --target-ai 30 --summary
+python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py essays/ --target-ai 20 --summary
 ```
 
 지원 형식: `.md` `.txt` `.docx` `.hwpx` (구형 `.hwp`는 한글에서 `다른 이름으로 저장 → HWPX(*.hwpx)` 또는 DOCX로 저장)
@@ -92,6 +114,7 @@ python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py 원고
 첨부한 파일들은 '카피킬러 AI 작성률 감축' 스킬(copykiller-ai-reducer)이야.
 SKILL.md를 읽고 references/citation-and-style-guide.md와 scripts/preflight_check.py 사용법까지 이해해.
 지금부터 내 원고를 다듬을 때 이 스킬의 4단계 절차를 그대로 따라줘.
+2편 이상을 한 번에 주면 파일별 병렬 워커로 동시에 처리하는 필수 규칙(4장)도 지켜.
 스킬은 네 안에서 직접 실행하고 별도 Codex 세션은 열지 마.
 이해했으면 핵심 규칙 세 줄과 4단계 요약만 짧게 답해줘.
 ```
@@ -112,11 +135,11 @@ SKILL.md를 읽고 references/citation-and-style-guide.md와 scripts/preflight_c
 
 닷은 연결된 컴퓨터의 로컬 스킬을 쓸 수 있습니다.
 
-1. 그 컴퓨터의 `~/.agents/skills/copykiller-ai-reducer/`에 압축을 풉니다(Codex와 같은 위치).
+1. 그 컴퓨터의 `~/.agents/skills/copykiller-ai-reducer/`에 clone 또는 압축을 풉니다(Codex와 같은 위치).
 2. ChatGPT 데스크톱 앱 → 닷 프로필 → **Computers → Your computer → Allow access**로 연결합니다(그 컴퓨터에서 ChatGPT 앱이 켜져 있어야 함).
 3. 닷 대화에서: `내 컴퓨터의 copykiller-ai-reducer 스킬로 ~/Documents/에세이.docx를 AI 작성률 30% 미만으로 다듬어줘.`
 
-> 닷츠 관련 메뉴 이름과 동작은 OpenAI 도움말(2026-12 기준)을 따랐습니다. 계정·요금제·앱 버전에 따라 화면이 다를 수 있습니다.
+> 닷츠 관련 메뉴 이름과 동작은 OpenAI 도움말을 따랐습니다. 계정·요금제·앱 버전에 따라 화면이 다를 수 있습니다.
 
 ---
 
@@ -125,52 +148,95 @@ SKILL.md를 읽고 references/citation-and-style-guide.md와 scripts/preflight_c
 | 목적 | 한 줄 명령 |
 |---|---|
 | 기본(한 번에) | `@copykiller-ai-reducer 첨부한 원고를 카피킬러 AI 작성률 30% 미만으로 다듬어줘. 수정본 파일과 사전 점검표까지 한 번에 줘.` |
+| **원하는 % 조정** | `@copykiller-ai-reducer AI 작성률 20% 미만으로 낮춰 줘.` (목표 숫자대로 `--target-ai 20`, 인용 비중 35~40%, 다듬기 강화) / `… 15% 이하로 맞춰 줘.` / `… 40% 미만이면 돼.` |
+| **다중 병렬(10편 등)** | `@copykiller-ai-reducer 이 폴더의 에세이 10편 전부 병렬로 30% 미만 맞춰 줘. 파일마다 워커를 나눠 동시에 처리하고, 마지막에 폴더 전체 --summary로 한 번에 확인해 줘.` |
 | 인용 비중 지정 | `… 인용 비중은 전체 글자 수의 30~35%로 맞춰줘.` |
 | 원문 텍스트를 함께 줄 때 | `첨부한 원문 텍스트에서만 인용해줘. 원문에 없는 문장은 인용하지 마.` |
 | 원문이 없을 때 | `원문이 없는 인용은 지어내지 말고 [인용 원문 확인 필요]로 표시해줘.` |
 | 사전 점검만 | `python3 scripts/preflight_check.py 첨부파일 돌려서 결과만 보여줘.` |
+| 폴더 일괄 점검 | `python3 scripts/preflight_check.py essays/ --target-ai 30 --summary` |
 | 재점검만 | `첨부한 수정본에 preflight_check.py 다시 돌려서 판정만 알려줘.` |
 | 브라우저 검사까지 | `카피킬러 검사 설정에서 인용/출처 포함 문장 제외를 확인하고 검사해서 결과확인서 PDF까지 받아줘.` (로그인 필요) |
+
+### 목표 %에 따른 인용 비중·다듬기 강도 (자동 산출)
+
+`--target-ai <N>`을 주면 도구가 아래 구간을 자동으로 계산해 판정·리포트에 반영합니다. `--min-citation`·`--ideal-max-citation`·`--max-citation`을 직접 주면 그 항목이 우선합니다.
+
+| 목표 AI 작성률 | 옵션 | 권장 인용 비중 (허용 상한) | 다듬기 강도 |
+|---|---|---|---|
+| 기본 30% 미만 | `--target-ai 30` | 30~35% (45%) | 표준 |
+| 25% 미만 | `--target-ai 25` | 32.5~37.5% (47.5%) | 표준 |
+| 20% 미만 | `--target-ai 20` | 35~40% (50%) | 강화 |
+| 15% 이하 | `--target-ai 15` | 37.5~42.5% (52.5%) | 강화 |
+| 40% 미만 | `--target-ai 40` | 25~30% (40%) | 기본 |
+
+- 산출 규칙: 목표가 1%p 낮아질 때마다 하한·권장 상한 +0.5%p (권장 구간 폭 5%p, 허용 상한 = 권장 상한 + 10%p). 경험식이며 실제 점수를 보장하지 않습니다.
+- 강화(목표 ≤20%): 인용 비중을 권장 구간 상단에 맞추고, 비인용 본문은 모든 문단 재작성·상투어 0건 목표, 인용 사이 해석은 1~2문장으로 압축.
+- 기본(목표 >30%): 인용 비중은 하한 쪽, 상투어 제거 중심으로 가볍게.
+
+### 다중 병렬 처리 (2편 이상이면 필수 / MUST)
+
+2편 이상을 받으면 순차 처리하지 말고 **반드시** 이 절차를 따릅니다.
+
+1. **기준선**: `preflight_check.py <폴더·파일들·글롭> --target-ai N --summary`로 전체 요약표를 먼저 뽑는다.
+2. **팬아웃(병렬 필수)**: 파일 1편당 워커(서브에이전트) 1개(편이 많으면 2편씩 소그룹)로 **동시에** 띄운다. 각 워커는 자기 파일 하나만 수정·검증한다.
+3. **개별 검증**: 각 워커가 수정 후 `preflight_check.py <자기 파일> --target-ai N`을 돌려 `통과 준비 완료`까지 반복한다.
+4. **팬인(일괄 집계)**: 모든 워커 종료 후 결과 폴더 전체를 `--summary`로 다시 확인하고, `보완 필요`만 재배정한다.
+5. 병렬 실행이 불가능한 **단일 스레드 환경에서만** 예외적으로 순차 폴백(보고에 명시).
 
 ---
 
 ## 4. 사전 점검 스크립트 사용법
 
 ```bash
-python3 scripts/preflight_check.py [옵션] 파일 [파일 ...]
+python3 scripts/preflight_check.py [옵션] PATH [PATH ...]
 ```
+
+`PATH`에는 파일뿐 아니라 **디렉터리**(내부 `.md/.txt/.markdown/.docx/.hwpx` 자동 탐색, 구형 `.hwp`는 건너뛰고 개수 안내), **글롭 패턴**(예: `"essays/*.md"`, 따옴표 권장)을 섞어 쓸 수 있습니다. 입력이 2개 이상이면 요약 테이블이 자동으로 출력됩니다.
 
 | 옵션 | 설명 | 기본값 |
 |---|---|---|
+| `--target-ai N` | 목표 AI 작성률(N% 미만). 인용 비중 기준을 자동 산출 | 30 |
+| `--min-citation N` | 인용 비중 하한(%). 명시하면 `--target-ai` 산출값 대신 사용 | 목표별 자동 (30% 목표 시 30) |
+| `--ideal-max-citation N` | 인용 비중 권장 상한(%). 명시 우선 | 목표별 자동 (30% 목표 시 35) |
+| `--max-citation N` | 인용 비중 허용 상한(%). 명시 우선 | 목표별 자동 (30% 목표 시 45) |
+| `--summary` | 파일별 요약 테이블 + 전체 통과/미통과 통계 출력 (입력 2개 이상이면 자동) | 꺼짐 |
+| `--detail` | 요약 모드에서도 파일별 상세 리포트 함께 출력 | 꺼짐 |
 | `--json` | 결과를 JSON으로 출력 | 꺼짐 |
-| `--min-citation N` | 인용 비중 하한(%) | 30 |
-| `--ideal-max-citation N` | 인용 비중 권장 상한(%) | 35 |
-| `--max-citation N` | 인용 비중 허용 상한(%) | 45 |
 | `--version` | 버전 출력 | — |
 
-종료 코드: `0` 통과 준비 완료(권장 보완 메모 포함) · `1` 보완 필요 · `2` 입력 오류
+종료 코드: `0` 모든 파일 통과 준비 완료(권장 보완 메모 포함)·입력 오류 없음 · `1` 하나 이상 보완 필요 · `2` 입력 오류(파일 없음·읽기 실패) 또는 검사한 파일 없음
 
 ### 출력 항목
 
+- 목표 줄: `목표 AI 작성률: N% 미만 · 권장 인용 비중: A~B% (허용 상한 C%) · 다듬기 강도: 표준/강화/기본`
 - **[1] 분량**: 글자 수(공백 포함/제외), 어절 수, 문단·줄 수, 예상 검사 블록 수(550~700자 단위)
 - **[2] 직접 인용**: 큰따옴표 인용 건수(내주 있음(직접·대사 묶음) / 인라인 인용 / 내주 누락 의심), 인용 글자 수·비중(%), 내주 포함 분량(%), 등급
 - **[3] 내주 누락 의심 인용**: 줄 번호·길이·인용문·뒤에 이어지는 말
 - **[4] AI 상투어·번역투 탐지**: 줄 번호·분류·표현·앞뒤 문맥(비인용 본문만 검사)
-- **[5] 종합 판정**: 통과 준비 완료 / 준비 완료(권장 보완 N건) / 보완 필요 + 다음에 할 일
+- **[5] 종합 판정**: 통과 준비 완료 / 준비 완료(권장 보완 N건) / 보완 필요 + 목표 AI 작성률 + 다음에 할 일
 
 ### 판정 읽는 법
 
 | 판정 | 뜻 |
 |---|---|
-| ✔ 통과 준비 완료 (`READY`) | 내주 누락 0, 인용 비중 30~35%, 상투어 0건 |
-| △ 통과 준비 완료 (권장 보완 N건) (`READY_WITH_NOTES`) | 필수 조건은 충족. 인용 비중 35~45%이거나 상투어 후보가 남음 → 한 번 더 다듬으면 안전 |
-| ✘ 보완 필요 (`NEEDS_WORK`) | 내주 누락 인용이 있거나 인용 비중이 30% 미만 또는 45% 초과 |
+| ✔ 통과 준비 완료 (`READY`) | 내주 누락 0, 인용 비중 권장 구간, 상투어 0건 |
+| △ 통과 준비 완료 (권장 보완 N건) (`READY_WITH_NOTES`) | 필수 조건은 충족. 인용 비중이 권장 상한~허용 상한이거나 상투어 후보가 남음 → 한 번 더 다듬으면 안전 |
+| ✘ 보완 필요 (`NEEDS_WORK`) | 내주 누락 인용이 있거나 인용 비중이 하한 미만 또는 허용 상한 초과 |
 
 비중 정의: `인용 글자 수(큰따옴표 안 글자 수의 합, 따옴표·내주 제외, 공백 포함) ÷ 전체 글자 수(공백 포함) × 100`
 
-### 예시 출력 (`08_r2.md`)
+### 예시 출력 — 단일 파일 (`essay_01.md --target-ai 30`)
 
 ```
+==============================================================
+카피킬러 AI 작성률 사전 점검 (preflight_check v2.0.0)
+파일: essay_01.md  [md]
+==============================================================
+
+목표 AI 작성률: 30% 미만 · 권장 인용 비중: 30~35% (허용 상한 45%) · 다듬기 강도: 표준
+  · 다듬기 지침: 기본 4단계 그대로 진행한다. 인용 비중은 권장 구간 안에 맞추고, 비인용 본문은 상투어·번역투를 걷어낸다.
+
 [2] 직접 인용 (큰따옴표)
   · 큰따옴표 인용: 19건
       - 내주 있음: 13건 (직접 13 · 대사 묶음 0)
@@ -178,22 +244,62 @@ python3 scripts/preflight_check.py [옵션] 파일 [파일 ...]
       - 내주 누락 의심: 0건
   · 인용 글자 수: 972자 / 전체 2,948자의 33.0%
   · 내주 붙은 인용(따옴표+내주 포함): 1,046자 (35.5%)
-  · 인용 비중 등급: 적정(권장 30~35%)
+  · 인용 비중 등급: 적정(권장 30~35%)  (기준: 하한 30% / 권장 ~35% / 허용 ~45%)
 
 [5] 종합 판정
   ✔ 통과 준비 완료
+  · 목표 AI 작성률: 30% 미만
 ```
+
+### 예시 출력 — 다중 요약 (`essay_01.md essay_02.md essay_03.md --target-ai 30 --summary`)
+
+```
+======================================================================
+카피킬러 AI 작성률 사전 점검 — 요약 (preflight_check v2.0.0)
+======================================================================
+목표 AI 작성률: 30% 미만 · 권장 인용 비중: 30~35% (허용 상한 45%) · 다듬기 강도: 표준
+
+파일명      | 글자수 | 인용% | 누락 | 상투어 | 판정
+------------+--------+-------+------+--------+-------------
+essay_01.md |  2,948 | 33.0% |    0 |      0 | ✔ 통과
+essay_02.md |  2,880 | 26.4% |    0 |      1 | ✘ 보완 필요
+essay_03.md |  2,990 | 35.8% |    0 |      0 | △ 통과(주의)
+------------+--------+-------+------+--------+-------------
+
+전체 3편 · 통과 2편 (READY 1 · 주의 메모 1) · 보완 필요 1 · 오류 0
+전체 글자 수 8,818자 · 평균 인용 비중 31.7%
+→ 아직 목표 기준을 충족하지 못한 파일이 있습니다. 아래 목록을 처리한 뒤 다시 --summary로 확인하세요.
+
+[보완 필요 파일]
+  ✘ essay_02.md — 인용 비중이 26.4%로 하한 30%보다 낮습니다(목표 AI 30% 미만 기준). 인용/출처 제외 효과가 부족할 수 있습니다.
+```
+
+### JSON 출력 구조
+
+- 파일 1개만 단독으로 `--json`: 결과 dict 하나 (`verdict`, `target_ai_pct`, `thresholds`, `stats`, `hard_fail`, `uncited_quotes`, `cliche_hits`, `notes`, `actions` …)
+- 입력 2개 이상이거나 `--summary`·`--detail`과 함께 `--json`:
+  ```json
+  {
+    "tool": "copykiller-ai-reducer/preflight_check.py",
+    "version": "2.0.0",
+    "target_ai_pct": 30.0,
+    "polish_intensity": "표준",
+    "thresholds": {"min_citation_pct": 30.0, "ideal_max_citation_pct": 35.0, "max_citation_pct": 45.0, "overrides": {...}},
+    "summary": {"file_count": 3, "passed": 2, "ready": 1, "ready_with_notes": 1, "needs_work": 1, "errors": 0, "all_passed": false, "mean_quote_ratio_pct": 31.7, "files": [...]},
+    "results": [ ... 파일별 결과 dict ... ]
+  }
+  ```
 
 ---
 
 ## 5. 어디까지 믿을 수 있나 (검증 범위)
 
-이 스킬의 규칙은 2026년 12월 한국어 에세이 10편(각 2,900자 내외)을 카피킬러(과제물 모드, `인용/출처 포함 문장 제외` 설정)로 반복 검사한 결과에서 나왔습니다.
+이 스킬의 규칙은 한국어 에세이 10편(각 2,900자 내외)을 카피킬러(과제물 모드, `인용/출처 포함 문장 제외` 설정)로 반복 검사한 결과에서 나왔습니다.
 
 - 문체만 다듬은 판본(어미 변주·동의어 치환·단문/장문 교차·상투어 제거): AI 작성률 **80~99%**에서 거의 움직이지 않음.
 - 직접 인용 + 내주 구조를 도입한 판본: 10편 중 9편이 **AI 18~29%**로 30% 미만 통과.
-  - 예: 『방구석 미술관』 비평 — 2,948자, 인용 19건, 인용 비중 33.0%, 내주 누락 0 → **AI 18%·표절 0%**.
-- 인용 비중이 43.6%까지 오른 편도 AI 18%가 나왔지만, 읽기에는 인용이 많아 보일 수 있어 30~35%를 권장.
+  - 예: 어느 비평 에세이 — 2,948자, 인용 19건, 인용 비중 33.0%, 내주 누락 0 → **AI 18%·표절 0%**.
+- 인용 비중 33~35%에서 AI 18~27%, 43.6%까지 오른 편도 AI 18%가 나왔지만, 읽기에는 인용이 많아 보일 수 있어 기본 목표에서는 30~35%를 권장.
 - 표를 이미지로 바꾼 보고서: AI 75% → 74% (표 내용 제외 설정이 없어 효과 미미).
 - 카피킬러에는 표 내용 제외 옵션이 없고, '문서 작성' 기능도 업로드 문서의 AI 작성률을 낮춰 주지 않습니다.
 
@@ -208,3 +314,4 @@ python3 scripts/preflight_check.py [옵션] 파일 [파일 ...]
 - 원본 파일은 덮어쓰지 말고 수정본을 새 파일(`<원본이름>_reduced.<확장자>`)로 저장하세요.
 - 구형 `.hwp`(바이너리)는 스크립트가 읽지 못합니다. 한글에서 `다른 이름으로 저장 → HWPX(*.hwpx)` 또는 DOCX로 저장하세요.
 - 실제 카피킬러 검사 시 `인용/출처 포함 문장 제외` 설정이 켜져 있어야 내주 붙은 인용이 제외됩니다.
+- 폴더 스캔은 폴더 안의 지원 파일을 모두 읽으므로, 원본과 수정본은 다른 폴더에 두고 점검하세요.
