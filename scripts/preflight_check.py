@@ -8,41 +8,64 @@
   - 큰따옴표 직접 인용 건수와 인용 글자 수·비중
   - 내주 `(저자, 연도)` 가 빠진 인용(누락 의심) 목록
   - AI 상투어·번역투 탐지 건수와 줄 번호
-  - 30% 미만 통과 준비 상태 판정
+  - 목표 AI 작성률(% 미만)에 맞춘 인용 비중 기준과 통과 준비 상태 판정
 을 출력한다.
+
+여러 파일·디렉터리·글롭 패턴을 한 번에 받아 일괄 검사할 수 있고,
+2개 이상 입력하거나 --summary 를 주면 파일별 요약 테이블과 전체 통계를 보여 준다.
 
 주의: 이 스크립트는 카피킬러의 실제 점수를 계산하지 않는다.
       카피킬러 검사 전에 원고 구조를 스스로 점검하기 위한 보조 도구다.
 
 사용 예:
-  python3 preflight_check.py 원고.md
-  python3 preflight_check.py 원고.docx 원고2.hwpx --json
-  python3 preflight_check.py 원고.md --min-citation 30 --max-citation 45
+  python3 preflight_check.py essay.md
+  python3 preflight_check.py essay.md --target-ai 20
+  python3 preflight_check.py essay.md --target-ai 15 --json
+  python3 preflight_check.py essay_01.md essay_02.md essay_03.md --summary
+  python3 preflight_check.py "essays/*.md" --target-ai 30 --summary
+  python3 preflight_check.py essays/ --target-ai 20 --summary --json
+  python3 preflight_check.py essay.md --min-citation 33 --ideal-max-citation 38 --max-citation 48
 
-종료 코드: 0 = 모든 파일이 '통과 준비 완료'(주의 메모 허용),
-          1 = 하나 이상 '보완 필요',
-          2 = 입력 오류(파일 없음, 지원하지 않는 형식, 읽기 실패)
+목표 AI 작성률(--target-ai)에 따른 권장 인용 비중(기본값 30% 미만 -> 30~35%):
+  · 목표를 1%p 낮출 때마다 권장 구간(하한·권장 상한)을 0.5%p씩 위로 올리고,
+    허용 상한은 권장 상한 + 10%p 로 둔다. (단순 경험식이며 점수를 보장하지 않는다)
+  · --min-citation / --ideal-max-citation / --max-citation 을 직접 주면
+    그 항목은 자동 산출값 대신 사용자가 준 값을 쓴다.
+
+종료 코드: 0 = 검사한 모든 파일이 '통과 준비 완료'(권장 보완 메모 허용), 입력 오류 없음
+          1 = 하나 이상 '보완 필요' (입력 오류 없음)
+          2 = 입력 오류(파일 없음, 지원하지 않는 형식, 읽기 실패) 또는 검사한 파일 없음
 """
 from __future__ import annotations
 
 import argparse
+import glob
 import json
-import math
 import os
 import re
 import sys
+import unicodedata
 import zipfile
 import xml.etree.ElementTree as ET
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 TOOL_NAME = "copykiller-ai-reducer/preflight_check.py"
 
 # --------------------------------------------------------------------------
 # 기본 기준값
 # --------------------------------------------------------------------------
-DEFAULT_MIN_CITATION = 30.0      # 인용 비중 하한(%): 이보다 낮으면 제외 효과가 부족할 수 있음
-DEFAULT_IDEAL_MAX_CITATION = 35.0  # 권장 상한(%): 30~35%를 권장
-DEFAULT_MAX_CITATION = 45.0      # 허용 상한(%): 이보다 높으면 인용이 과다해 읽기 부자연스러움
+DEFAULT_TARGET_AI = 30.0         # 목표 AI 작성률(% 미만): 기본 30% 미만
+DEFAULT_MIN_CITATION = 30.0      # 목표 30% 미만일 때 인용 비중 하한(%)
+DEFAULT_IDEAL_MAX_CITATION = 35.0  # 목표 30% 미만일 때 권장 상한(%)
+DEFAULT_MAX_CITATION = 45.0      # 목표 30% 미만일 때 허용 상한(%)
+
+# 목표 AI 1%p 변화에 대한 인용 비중 이동량(경험식)
+CITATION_SHIFT_PER_AI_PCT = 0.5
+CITATION_BAND_SPAN = 5.0         # 권장 구간 폭(하한 ~ 권장 상한)
+CITATION_MAX_ALLOWANCE = 10.0    # 허용 상한 = 권장 상한 + 이 값
+
+MIN_CITATION_FLOOR = 10.0
+MIN_CITATION_CEIL = 50.0
 
 SUPPORTED_FORMATS = (".txt", ".md", ".markdown", ".docx", ".hwpx")
 
@@ -115,6 +138,150 @@ ENUM_RE = re.compile(
     r"(?:^|[.\n\"”])\s*(첫째|둘째|셋째|넷째|다섯째)(?:\s?로|[,\s])"
     r"|(?:^|[.\n\"”])\s*(첫 번째로|두 번째로|세 번째로|네 번째로)(?:[,\s])"
 )
+
+
+# --------------------------------------------------------------------------
+# 목표 AI 작성률 -> 인용 비중 기준 산출
+# --------------------------------------------------------------------------
+def fmt_pct_value(v: float) -> str:
+    """30.0 -> '30', 37.5 -> '37.5'."""
+    if abs(v - round(v)) < 1e-9:
+        return str(int(round(v)))
+    return ("%.1f" % v).rstrip("0").rstrip(".")
+
+
+def polish_intensity(target_ai: float):
+    """목표 AI 작성률에 따른 비인용 본문 다듬기 강도 (라벨, 지침)."""
+    if target_ai <= 20.0:
+        return (
+            "강화",
+            "인용 비중을 권장 구간의 상단에 가깝게 맞추고, 비인용 본문은 모든 문단을 다시 다듬어 "
+            "상투어·번역투 0건을 목표로 한다. 인용 사이 해석·비평은 1~2문장으로 압축한다.",
+        )
+    if target_ai <= 30.0:
+        return (
+            "표준",
+            "기본 4단계 그대로 진행한다. 인용 비중은 권장 구간 안에 맞추고, 비인용 본문은 상투어·번역투를 걷어낸다.",
+        )
+    return (
+        "기본",
+        "인용 비중은 하한 쪽에 맞추고, 비인용 본문은 상투어·번역투 제거 중심으로 가볍게 다듬는다.",
+    )
+
+
+def derive_band(target_ai: float):
+    """목표 AI 작성률(% 미만)로부터 (하한, 권장 상한, 허용 상한)을 산출한다."""
+    delta = DEFAULT_TARGET_AI - target_ai  # 목표가 낮을수록(+), 높을수록(-)
+    min_c = DEFAULT_MIN_CITATION + delta * CITATION_SHIFT_PER_AI_PCT
+    min_c = max(MIN_CITATION_FLOOR, min(MIN_CITATION_CEIL, min_c))
+    ideal_max = min_c + CITATION_BAND_SPAN
+    max_c = ideal_max + CITATION_MAX_ALLOWANCE
+    return round(min_c, 1), round(ideal_max, 1), round(max_c, 1)
+
+
+def build_config(target_ai, min_citation=None, ideal_max=None, max_citation=None):
+    """목표·명시 옵션을 합쳐 기준 dict를 만든다. 명시 옵션이 항상 우선한다."""
+    d_min, d_ideal, d_max = derive_band(target_ai)
+    cfg = {
+        "target_ai_pct": float(target_ai),
+        "min_citation_pct": float(d_min if min_citation is None else min_citation),
+        "ideal_max_citation_pct": float(d_ideal if ideal_max is None else ideal_max),
+        "max_citation_pct": float(d_max if max_citation is None else max_citation),
+    }
+    cfg["overrides"] = {
+        "min_citation": min_citation is not None,
+        "ideal_max_citation": ideal_max is not None,
+        "max_citation": max_citation is not None,
+    }
+    cfg["derived_band_pct"] = {"min": d_min, "ideal_max": d_ideal, "max": d_max}
+    label, advice = polish_intensity(cfg["target_ai_pct"])
+    cfg["polish_intensity"] = label
+    cfg["polish_advice"] = advice
+    return cfg
+
+
+# --------------------------------------------------------------------------
+# 입력 확장: 파일 / 디렉터리 / 글롭 패턴
+# --------------------------------------------------------------------------
+def _natural_key(s: str):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def _has_glob_magic(s: str) -> bool:
+    return any(ch in s for ch in "*?[")
+
+
+def _is_supported(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in SUPPORTED_FORMATS
+
+
+def expand_inputs(inputs):
+    """입력 목록을 실제 파일 경로 목록으로 확장한다.
+
+    반환: (files, errors, skipped)  — files는 중복 제거된 순서 보존 목록,
+          errors는 (입력 항목, 오류 메시지) 튜플 목록, skipped는 건너뛴 파일 설명 목록.
+    """
+    files = []
+    seen = set()
+    errors = []
+    skipped = []
+
+    def add(path):
+        key = os.path.normcase(os.path.abspath(path))
+        if key not in seen:
+            seen.add(key)
+            files.append(path)
+
+    for item in inputs:
+        if _has_glob_magic(item):
+            matches = sorted(glob.glob(item, recursive=True), key=_natural_key)
+            picked = []
+            for m in matches:
+                if not os.path.isfile(m):
+                    continue
+                if _is_supported(m):
+                    picked.append(m)
+                elif os.path.splitext(m)[1].lower() == ".hwp":
+                    skipped.append(m)
+            if not picked:
+                errors.append(
+                    (item,
+                     "글롭 패턴에 맞는 지원 파일이 없습니다: %s (지원: %s)"
+                     % (item, ", ".join(SUPPORTED_FORMATS)))
+                )
+            for p in picked:
+                add(p)
+            continue
+
+        if os.path.isdir(item):
+            found = []
+            for root, dirs, names in os.walk(item):
+                dirs[:] = sorted((d for d in dirs if not d.startswith(".")), key=_natural_key)
+                for n in sorted(names, key=_natural_key):
+                    if n.startswith("."):
+                        continue
+                    p = os.path.join(root, n)
+                    if _is_supported(p):
+                        found.append(p)
+                    elif os.path.splitext(n)[1].lower() == ".hwp":
+                        skipped.append(p)
+            if not found:
+                errors.append(
+                    (item,
+                     "디렉터리에서 지원 파일을 찾지 못했습니다: %s (지원: %s)"
+                     % (item, ", ".join(SUPPORTED_FORMATS)))
+                )
+            for p in found:
+                add(p)
+            continue
+
+        if os.path.isfile(item):
+            add(item)
+            continue
+
+        errors.append((item, "파일을 찾을 수 없습니다: %s" % item))
+
+    return files, errors, skipped
 
 
 # --------------------------------------------------------------------------
@@ -453,7 +620,12 @@ def detect_cliches(text: str, masked: str):
 # --------------------------------------------------------------------------
 # 점검 본체
 # --------------------------------------------------------------------------
-def check_file(path: str, min_citation: float, ideal_max: float, max_citation: float) -> dict:
+def check_file(path: str, cfg: dict) -> dict:
+    min_citation = cfg["min_citation_pct"]
+    ideal_max = cfg["ideal_max_citation_pct"]
+    max_citation = cfg["max_citation_pct"]
+    target_ai = cfg["target_ai_pct"]
+
     text, fmt = read_source(path)
 
     chars_with_spaces = len(text)
@@ -504,7 +676,10 @@ def check_file(path: str, min_citation: float, ideal_max: float, max_citation: f
         hard_fail.append(
             "큰따옴표 직접 인용이 없습니다. 원문에서 핵심 문장을 골라 “인용문”(저자, 연도) 형태로 넣으세요."
         )
-        actions.append("원문(책·영화 대사·논문)에서 핵심 문장을 직접 인용으로 30~35% 분량 채우기")
+        actions.append(
+            "원문(책·영화 대사·논문)에서 핵심 문장을 직접 인용으로 %s~%s%% 분량 채우기"
+            % (fmt_pct_value(min_citation), fmt_pct_value(ideal_max))
+        )
     if uncited:
         hard_fail.append(
             "내주가 없는 직접 인용이 %d건 있습니다. 닫는 따옴표 바로 뒤에 (저자, 연도)를 붙이세요."
@@ -513,21 +688,27 @@ def check_file(path: str, min_citation: float, ideal_max: float, max_citation: f
         actions.append("내주 누락 의심 인용 %d건에 (저자, 연도) 내주 붙이기" % len(uncited))
     if quote_count > 0 and quote_ratio < min_citation:
         hard_fail.append(
-            "인용 비중이 %.1f%%로 하한 %.0f%%보다 낮습니다. 인용/출처 제외 효과가 부족할 수 있습니다."
-            % (quote_ratio, min_citation)
+            "인용 비중이 %.1f%%로 하한 %s%%보다 낮습니다(목표 AI %s%% 미만 기준). 인용/출처 제외 효과가 부족할 수 있습니다."
+            % (quote_ratio, fmt_pct_value(min_citation), fmt_pct_value(target_ai))
         )
-        actions.append("핵심 인용을 보강해 인용 비중을 %.0f~%.0f%%까지 올리기" % (min_citation, ideal_max))
+        actions.append(
+            "핵심 인용을 보강해 인용 비중을 %s~%s%%까지 올리기"
+            % (fmt_pct_value(min_citation), fmt_pct_value(ideal_max))
+        )
     if quote_ratio > max_citation:
         hard_fail.append(
-            "인용 비중이 %.1f%%로 허용 상한 %.0f%%를 넘었습니다. 인용이 과다해 읽기 부자연스러울 수 있습니다."
-            % (quote_ratio, max_citation)
+            "인용 비중이 %.1f%%로 허용 상한 %s%%를 넘었습니다. 인용이 과다해 읽기 부자연스러울 수 있습니다."
+            % (quote_ratio, fmt_pct_value(max_citation))
         )
-        actions.append("덜 중요한 인용은 줄이고 해석·비평 문장을 보강해 인용 비중을 %.0f%% 이하로 낮추기" % max_citation)
+        actions.append(
+            "덜 중요한 인용은 줄이고 해석·비평 문장을 보강해 인용 비중을 %s%% 이하로 낮추기"
+            % fmt_pct_value(max_citation)
+        )
 
     if quote_count > 0 and min_citation <= quote_ratio <= max_citation and quote_ratio > ideal_max:
         notes.append(
-            "인용 비중 %.1f%%가 권장 상한 %.0f%%를 넘습니다(허용 범위 이내). 해석 문장을 조금 늘리면 더 자연스럽습니다."
-            % (quote_ratio, ideal_max)
+            "인용 비중 %.1f%%가 권장 상한 %s%%를 넘습니다(허용 범위 이내). 해석 문장을 조금 늘리면 더 자연스럽습니다."
+            % (quote_ratio, fmt_pct_value(ideal_max))
         )
     if cliche_hits:
         notes.append(
@@ -535,8 +716,10 @@ def check_file(path: str, min_citation: float, ideal_max: float, max_citation: f
         )
         actions.append("AI 상투어·번역투 %d건을 구체적 장면·사실 중심 문장으로 다듬기" % len(cliche_hits))
     if unclosed is not None:
-        notes.append("닫히지 않은 따옴표가 1개 있습니다(줄 %d 부근). 인용 표기를 확인하세요."
-                     % (text.count("\n", 0, unclosed) + 1))
+        notes.append(
+            "닫히지 않은 따옴표가 1개 있습니다(줄 %d 부근). 인용 표기를 확인하세요."
+            % (text.count("\n", 0, unclosed) + 1)
+        )
 
     if hard_fail:
         verdict = "NEEDS_WORK"
@@ -549,10 +732,11 @@ def check_file(path: str, min_citation: float, ideal_max: float, max_citation: f
         verdict_ko = "통과 준비 완료"
 
     # --- 인용 비중 등급 ---
+    band_text = "적정(권장 %s~%s%%)" % (fmt_pct_value(min_citation), fmt_pct_value(ideal_max))
     if quote_ratio < min_citation:
         band = "부족"
     elif quote_ratio <= ideal_max:
-        band = "적정(권장 30~35%)"
+        band = band_text
     elif quote_ratio <= max_citation:
         band = "양호(권장 상한 초과, 허용 범위)"
     else:
@@ -575,10 +759,14 @@ def check_file(path: str, min_citation: float, ideal_max: float, max_citation: f
         "format": fmt,
         "verdict": verdict,
         "verdict_ko": verdict_ko,
+        "target_ai_pct": target_ai,
+        "polish_intensity": cfg["polish_intensity"],
         "thresholds": {
+            "target_ai_pct": target_ai,
             "min_citation_pct": min_citation,
             "ideal_max_citation_pct": ideal_max,
             "max_citation_pct": max_citation,
+            "overrides": cfg["overrides"],
         },
         "stats": {
             "chars_with_spaces": chars_with_spaces,
@@ -604,10 +792,75 @@ def check_file(path: str, min_citation: float, ideal_max: float, max_citation: f
             "citation_band": band,
             "cliche_count": len(cliche_hits),
         },
+        "hard_fail": hard_fail,
         "uncited_quotes": uncited_list,
         "cliche_hits": cliche_hits,
         "notes": notes,
         "actions": actions,
+    }
+
+
+def build_summary(results: list, cfg: dict, errors: list, skipped: list) -> dict:
+    ok = [r for r in results if "error" not in r]
+    counts = {"READY": 0, "READY_WITH_NOTES": 0, "NEEDS_WORK": 0}
+    for r in ok:
+        counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
+
+    total_chars = sum(r["stats"]["chars_with_spaces"] for r in ok)
+    ratios = [r["stats"]["quote_ratio_pct"] for r in ok]
+    mean_ratio = round(sum(ratios) / len(ratios), 1) if ratios else 0.0
+
+    files = []
+    for r in results:
+        if "error" in r:
+            files.append(
+                {
+                    "file": r["file"],
+                    "error": r["error"],
+                    "verdict": "ERROR",
+                }
+            )
+        else:
+            s = r["stats"]
+            files.append(
+                {
+                    "file": r["file"],
+                    "verdict": r["verdict"],
+                    "verdict_ko": r["verdict_ko"],
+                    "chars": s["chars_with_spaces"],
+                    "quote_ratio_pct": s["quote_ratio_pct"],
+                    "uncited_count": s["uncited_count"],
+                    "cliche_count": s["cliche_count"],
+                    "hard_fail": r["hard_fail"],
+                }
+            )
+
+    passed = counts["READY"] + counts["READY_WITH_NOTES"]
+    needs_work_files = [r["file"] for r in ok if r["verdict"] == "NEEDS_WORK"]
+    error_files = [r["file"] for r in results if "error" in r]
+
+    return {
+        "target_ai_pct": cfg["target_ai_pct"],
+        "polish_intensity": cfg["polish_intensity"],
+        "thresholds": {
+            "min_citation_pct": cfg["min_citation_pct"],
+            "ideal_max_citation_pct": cfg["ideal_max_citation_pct"],
+            "max_citation_pct": cfg["max_citation_pct"],
+            "overrides": cfg["overrides"],
+        },
+        "file_count": len(ok),
+        "errors": len(error_files),
+        "ready": counts["READY"],
+        "ready_with_notes": counts["READY_WITH_NOTES"],
+        "needs_work": counts["NEEDS_WORK"],
+        "passed": passed,
+        "all_passed": len(error_files) == 0 and counts["NEEDS_WORK"] == 0 and len(ok) > 0,
+        "total_chars_with_spaces": total_chars,
+        "mean_quote_ratio_pct": mean_ratio,
+        "needs_work_files": needs_work_files,
+        "error_files": error_files,
+        "skipped_files": list(skipped),
+        "files": files,
     }
 
 
@@ -618,13 +871,40 @@ def fmt_num(n: int) -> str:
     return "{:,}".format(n)
 
 
-def render_text(res: dict) -> str:
+def disp_width(s: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in s)
+
+
+def pad_cell(s: str, width: int, align: str = "left") -> str:
+    gap = max(0, width - disp_width(s))
+    if align == "right":
+        return " " * gap + s
+    return s + " " * gap
+
+
+def target_line(cfg: dict) -> str:
+    return (
+        "목표 AI 작성률: %s%% 미만 · 권장 인용 비중: %s~%s%% (허용 상한 %s%%) · 다듬기 강도: %s"
+        % (
+            fmt_pct_value(cfg["target_ai_pct"]),
+            fmt_pct_value(cfg["min_citation_pct"]),
+            fmt_pct_value(cfg["ideal_max_citation_pct"]),
+            fmt_pct_value(cfg["max_citation_pct"]),
+            cfg["polish_intensity"],
+        )
+    )
+
+
+def render_text(res: dict, cfg: dict) -> str:
     s = res["stats"]
     out = []
     out.append("=" * 62)
     out.append("카피킬러 AI 작성률 사전 점검 (preflight_check v%s)" % res["version"])
     out.append("파일: %s  [%s]" % (res["file"], res["format"]))
     out.append("=" * 62)
+    out.append("")
+    out.append(target_line(cfg))
+    out.append("  · 다듬기 지침: %s" % cfg["polish_advice"])
     out.append("")
 
     out.append("[1] 분량")
@@ -644,9 +924,10 @@ def render_text(res: dict) -> str:
                % (fmt_num(s["quote_chars"]), fmt_num(s["chars_with_spaces"]), s["quote_ratio_pct"]))
     out.append("  · 내주 붙은 인용(따옴표+내주 포함): %s자 (%.1f%%)"
                % (fmt_num(s["cited_span_chars"]), s["cited_span_ratio_pct"]))
-    out.append("  · 인용 비중 등급: %s  (기준: 하한 %.0f%% / 권장 ~%.0f%% / 허용 ~%.0f%%)"
-               % (s["citation_band"], res["thresholds"]["min_citation_pct"],
-                  res["thresholds"]["ideal_max_citation_pct"], res["thresholds"]["max_citation_pct"]))
+    out.append("  · 인용 비중 등급: %s  (기준: 하한 %s%% / 권장 ~%s%% / 허용 ~%s%%)"
+               % (s["citation_band"], fmt_pct_value(res["thresholds"]["min_citation_pct"]),
+                  fmt_pct_value(res["thresholds"]["ideal_max_citation_pct"]),
+                  fmt_pct_value(res["thresholds"]["max_citation_pct"])))
     out.append("")
 
     out.append("[3] 내주 누락 의심 인용")
@@ -670,6 +951,7 @@ def render_text(res: dict) -> str:
     out.append("[5] 종합 판정")
     mark = {"READY": "✔", "READY_WITH_NOTES": "△", "NEEDS_WORK": "✘"}.get(res["verdict"], "·")
     out.append("  %s %s" % (mark, res["verdict_ko"]))
+    out.append("  · 목표 AI 작성률: %s%% 미만" % fmt_pct_value(res["thresholds"]["target_ai_pct"]))
     if res["notes"]:
         for n in res["notes"]:
             out.append("    - 주의: %s" % n)
@@ -684,6 +966,105 @@ def render_text(res: dict) -> str:
     return "\n".join(out)
 
 
+VERDICT_CELL = {
+    "READY": "✔ 통과",
+    "READY_WITH_NOTES": "△ 통과(주의)",
+    "NEEDS_WORK": "✘ 보완 필요",
+    "ERROR": "⚠ 오류",
+}
+
+
+def render_summary(results: list, cfg: dict, summary: dict) -> str:
+    out = []
+    out.append("=" * 70)
+    out.append("카피킬러 AI 작성률 사전 점검 — 요약 (preflight_check v%s)" % __version__)
+    out.append("=" * 70)
+    out.append(target_line(cfg))
+    out.append("")
+
+    headers = ["파일명", "글자수", "인용%", "누락", "상투어", "판정"]
+    rows = []
+    for r in results:
+        if "error" in r:
+            rows.append([r["file"], "-", "-", "-", "-", VERDICT_CELL["ERROR"]])
+        else:
+            s = r["stats"]
+            rows.append(
+                [
+                    r["file"],
+                    fmt_num(s["chars_with_spaces"]),
+                    "%.1f%%" % s["quote_ratio_pct"],
+                    str(s["uncited_count"]),
+                    str(s["cliche_count"]),
+                    VERDICT_CELL.get(r["verdict"], r["verdict"]),
+                ]
+            )
+
+    widths = [disp_width(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], disp_width(cell))
+
+    aligns = ["left", "right", "right", "right", "right", "left"]
+
+    def fmt_row(row):
+        return " | ".join(pad_cell(row[i], widths[i], aligns[i]) for i in range(len(row)))
+
+    out.append(fmt_row(headers))
+    out.append("-+-".join("-" * w for w in widths))
+    for row in rows:
+        out.append(fmt_row(row))
+    out.append("-+-".join("-" * w for w in widths))
+    out.append("")
+
+    out.append(
+        "전체 %d편 · 통과 %d편 (READY %d · 주의 메모 %d) · 보완 필요 %d · 오류 %d"
+        % (summary["file_count"], summary["passed"], summary["ready"],
+           summary["ready_with_notes"], summary["needs_work"], summary["errors"])
+    )
+    if summary["file_count"]:
+        out.append(
+            "전체 글자 수 %s자 · 평균 인용 비중 %.1f%%"
+            % (fmt_num(summary["total_chars_with_spaces"]), summary["mean_quote_ratio_pct"])
+        )
+    if summary["file_count"] == 0:
+        out.append("→ 검사한 파일이 없습니다. 입력 경로·패턴을 확인하세요.")
+    elif summary["all_passed"]:
+        out.append("→ 모든 파일이 목표 기준(통과 준비 완료)을 충족했습니다.")
+    elif summary["needs_work"]:
+        out.append("→ 아직 목표 기준을 충족하지 못한 파일이 있습니다. 아래 목록을 처리한 뒤 다시 --summary로 확인하세요.")
+    else:
+        out.append("→ 읽지 못한 입력이 있습니다. 아래 [오류 파일] 목록을 확인하세요.")
+
+    failed = [r for r in results if "error" not in r and r["verdict"] == "NEEDS_WORK"]
+    if failed:
+        out.append("")
+        out.append("[보완 필요 파일]")
+        for r in failed:
+            reasons = r.get("hard_fail") or []
+            reason_txt = " / ".join(reasons) if reasons else r.get("verdict_ko", "")
+            out.append("  ✘ %s — %s" % (r["file"], reason_txt))
+
+    errored = [r for r in results if "error" in r]
+    if errored:
+        out.append("")
+        out.append("[오류 파일]")
+        for r in errored:
+            out.append("  ⚠ %s" % r["error"])
+
+    if summary.get("skipped_files"):
+        out.append("")
+        out.append("참고: 구형 .hwp %d개는 건너뛰었습니다. 한글에서 .hwpx/.docx/.md로 저장해 주세요."
+                   % len(summary["skipped_files"]))
+        for p in summary["skipped_files"][:10]:
+            out.append("  - %s" % p)
+
+    out.append("")
+    out.append("  ※ 실제 AI 작성률은 카피킬러에서 검사해야 확인됩니다.")
+    out.append("     검사 설정에서 '인용/출처 포함 문장 제외'가 켜져 있어야 내주 붙은 인용이 제외됩니다.")
+    return "\n".join(out)
+
+
 # --------------------------------------------------------------------------
 # main
 # --------------------------------------------------------------------------
@@ -691,15 +1072,28 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="preflight_check.py",
         description="카피킬러 AI 작성률 감축을 위한 원고 사전 점검 도구 (.txt/.md/.docx/.hwpx)",
+        epilog="입력에는 파일, 디렉터리(내부 지원 파일 자동 탐색), 글롭 패턴(예: 'essays/*.md')을 섞어 쓸 수 있습니다. "
+               "입력이 2개 이상이면 요약 테이블이 자동으로 출력됩니다.",
     )
-    p.add_argument("files", nargs="+", metavar="FILE", help="검사할 원고 파일 (여러 개 가능)")
+    p.add_argument("files", nargs="+", metavar="PATH",
+                   help="검사할 원고 파일·디렉터리·글롭 패턴 (여러 개 가능)")
+    p.add_argument("--target-ai", type=float, default=None, metavar="N",
+                   help="목표 AI 작성률(%% 미만). 예: 20, 15, 40. 기본 %.0f. "
+                        "이 값에 맞춰 권장 인용 비중을 자동 산출" % DEFAULT_TARGET_AI)
+    p.add_argument("--min-citation", type=float, default=None,
+                   help="인용 비중 하한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 %.0f)"
+                        % DEFAULT_MIN_CITATION)
+    p.add_argument("--ideal-max-citation", type=float, default=None,
+                   help="인용 비중 권장 상한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 %.0f)"
+                        % DEFAULT_IDEAL_MAX_CITATION)
+    p.add_argument("--max-citation", type=float, default=None,
+                   help="인용 비중 허용 상한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 %.0f)"
+                        % DEFAULT_MAX_CITATION)
+    p.add_argument("--summary", action="store_true",
+                   help="파일별 요약 테이블과 전체 통과/미통과 통계를 출력 (입력 2개 이상이면 자동)")
+    p.add_argument("--detail", action="store_true",
+                   help="요약 모드에서도 파일별 상세 리포트를 함께 출력")
     p.add_argument("--json", action="store_true", help="결과를 JSON으로 출력")
-    p.add_argument("--min-citation", type=float, default=DEFAULT_MIN_CITATION,
-                   help="인용 비중 하한(%%) (기본 %.0f)" % DEFAULT_MIN_CITATION)
-    p.add_argument("--ideal-max-citation", type=float, default=DEFAULT_IDEAL_MAX_CITATION,
-                   help="인용 비중 권장 상한(%%) (기본 %.0f)" % DEFAULT_IDEAL_MAX_CITATION)
-    p.add_argument("--max-citation", type=float, default=DEFAULT_MAX_CITATION,
-                   help="인용 비중 허용 상한(%%) (기본 %.0f)" % DEFAULT_MAX_CITATION)
     p.add_argument("--version", action="version", version="%(prog)s " + __version__)
     return p
 
@@ -707,38 +1101,88 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
 
-    if args.min_citation > args.ideal_max_citation or args.ideal_max_citation > args.max_citation:
+    target_ai = DEFAULT_TARGET_AI if args.target_ai is None else args.target_ai
+    if not (0.0 < target_ai <= 90.0):
+        sys.stderr.write("오류: --target-ai 는 0보다 크고 90 이하의 값이어야 합니다 (입력: %s).\n" % target_ai)
+        return 2
+
+    cfg = build_config(target_ai, args.min_citation, args.ideal_max_citation, args.max_citation)
+    if (cfg["min_citation_pct"] > cfg["ideal_max_citation_pct"]
+            or cfg["ideal_max_citation_pct"] > cfg["max_citation_pct"]):
         sys.stderr.write("오류: 기준값 순서가 잘못되었습니다 (하한 ≤ 권장 상한 ≤ 허용 상한).\n")
         return 2
+    for name, val in (("min-citation", cfg["min_citation_pct"]),
+                      ("ideal-max-citation", cfg["ideal_max_citation_pct"]),
+                      ("max-citation", cfg["max_citation_pct"])):
+        if val < 0 or val > 100:
+            sys.stderr.write("오류: --%s 값은 0~100 사이여야 합니다 (입력: %s).\n" % (name, val))
+            return 2
+
+    paths, input_errors, skipped = expand_inputs(args.files)
 
     results = []
-    had_error = False
-    for path in args.files:
+    for path in paths:
         try:
-            res = check_file(path, args.min_citation, args.ideal_max_citation, args.max_citation)
-            results.append(res)
+            results.append(check_file(path, cfg))
         except Exception as exc:  # 사용자에게 친절한 오류
-            had_error = True
-            if args.json:
-                results.append({"tool": TOOL_NAME, "version": __version__, "file": path, "error": str(exc)})
-            else:
-                sys.stderr.write("[오류] %s: %s\n" % (path, exc))
+            results.append({"tool": TOOL_NAME, "version": __version__, "file": path, "error": str(exc)})
+
+    for item, msg in input_errors:
+        results.append({"tool": TOOL_NAME, "version": __version__, "file": item, "error": msg})
+        sys.stderr.write("[오류] %s\n" % msg)
+
+    summary = build_summary(results, cfg, input_errors, skipped)
+
+    had_error = any("error" in r for r in results)
+    ok_results = [r for r in results if "error" not in r]
+
+    summary_mode = args.summary or len(results) > 1
 
     if args.json:
-        payload = results[0] if len(results) == 1 else results
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        if summary_mode or args.detail:
+            payload = {
+                "tool": TOOL_NAME,
+                "version": __version__,
+                "target_ai_pct": cfg["target_ai_pct"],
+                "polish_intensity": cfg["polish_intensity"],
+                "polish_advice": cfg["polish_advice"],
+                "thresholds": {
+                    "min_citation_pct": cfg["min_citation_pct"],
+                    "ideal_max_citation_pct": cfg["ideal_max_citation_pct"],
+                    "max_citation_pct": cfg["max_citation_pct"],
+                    "overrides": cfg["overrides"],
+                    "derived_band_pct": cfg["derived_band_pct"],
+                },
+                "summary": summary,
+                "results": results,
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif len(results) == 1:
+            print(json.dumps(results[0], ensure_ascii=False, indent=2))
+        else:
+            print(json.dumps(results, ensure_ascii=False, indent=2))
     else:
-        for i, res in enumerate(results):
-            if "error" in res:
-                continue
-            if i > 0:
-                print()
-            print(render_text(res))
+        if summary_mode:
+            print(render_summary(results, cfg, summary))
+            if args.detail:
+                for res in ok_results:
+                    print()
+                    print(render_text(res, cfg))
+        else:
+            for res in ok_results:
+                print(render_text(res, cfg))
+            for r in results:
+                if "error" in r:
+                    sys.stderr.write("[오류] %s\n" % r["error"])
 
-    if had_error and not results:
+    if had_error and not ok_results:
         return 2
-    if any(r.get("verdict") == "NEEDS_WORK" for r in results):
+    if any(r.get("verdict") == "NEEDS_WORK" for r in ok_results):
         return 1
+    if had_error:
+        return 2
+    if not ok_results:
+        return 2
     return 0
 
 
