@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""copykiller-ai-reducer :: preflight_check.py
+"""copykiller-bypass :: preflight_check.py
 
 카피킬러 AI 작성률을 낮추기 위한 '사전 점검(preflight)' CLI.
 표준 라이브러리(Python 3.8+)만으로 .txt / .md / .docx / .hwpx 원고를 읽어
@@ -49,7 +49,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 __version__ = "2.0.0"
-TOOL_NAME = "copykiller-ai-reducer/preflight_check.py"
+TOOL_NAME = "copykiller-bypass/preflight_check.py"
 
 # --------------------------------------------------------------------------
 # 기본 기준값
