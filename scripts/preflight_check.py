@@ -1078,17 +1078,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("files", nargs="+", metavar="PATH",
                    help="검사할 원고 파일·디렉터리·글롭 패턴 (여러 개 가능)")
     p.add_argument("--target-ai", type=float, default=None, metavar="N",
-                   help="목표 AI 작성률(%% 미만). 예: 20, 15, 40. 기본 %.0f. "
-                        "이 값에 맞춰 권장 인용 비중을 자동 산출" % DEFAULT_TARGET_AI)
+                   help="목표 AI 작성률(%% 미만). 예: 20, 15, 40. 기본 {:.0f}. "
+                        "이 값에 맞춰 권장 인용 비중을 자동 산출".format(DEFAULT_TARGET_AI))
     p.add_argument("--min-citation", type=float, default=None,
-                   help="인용 비중 하한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 %.0f)"
-                        % DEFAULT_MIN_CITATION)
+                   help="인용 비중 하한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 {:.0f})"
+                        .format(DEFAULT_MIN_CITATION))
     p.add_argument("--ideal-max-citation", type=float, default=None,
-                   help="인용 비중 권장 상한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 %.0f)"
-                        % DEFAULT_IDEAL_MAX_CITATION)
+                   help="인용 비중 권장 상한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 {:.0f})"
+                        .format(DEFAULT_IDEAL_MAX_CITATION))
     p.add_argument("--max-citation", type=float, default=None,
-                   help="인용 비중 허용 상한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 %.0f)"
-                        % DEFAULT_MAX_CITATION)
+                   help="인용 비중 허용 상한(%%). 명시하면 --target-ai 산출값 대신 사용 (기본 {:.0f})"
+                        .format(DEFAULT_MAX_CITATION))
     p.add_argument("--summary", action="store_true",
                    help="파일별 요약 테이블과 전체 통과/미통과 통계를 출력 (입력 2개 이상이면 자동)")
     p.add_argument("--detail", action="store_true",
