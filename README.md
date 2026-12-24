@@ -1,16 +1,17 @@
-# copykiller-ai-reducer — 카피킬러 AI 작성률 감축 스킬
+# copykiller-bypass — 카피킬러 AI 작성률 감축 스킬
 
-한국어 원고(에세이·비평·리포트)를 **카피킬러(CopyKiller) AI 생성검사 목표 수치 미만**(기본 30% 미만)으로 나오도록 다시 쓰는 에이전트 스킬(Agent Skills 표준)입니다. Codex CLI·IDE와 ChatGPT(닷츠/dot)에서 쓸 수 있습니다.
+한국어 원고(에세이·비평·리포트)를 **카피킬러(CopyKiller) AI 생성검사 목표 수치 미만**(기본 30% 미만)으로 나오도록 다시 쓰는 에이전트 스킬(Agent Skills 표준)입니다. Codex CLI·IDE, ChatGPT(닷츠/dot), 피클(Pickle)에서 쓸 수 있습니다.
 
 - GitHub 저장소: https://github.com/devparkjiwon/copykiller-bypass
 - 원하는 목표 수치 지정(예: "AI 20% 미만으로") → `--target-ai <N>`으로 인용 비중·다듬기 강도를 자동 조정
 - **2편 이상(예: 에세이 10편)은 병렬 워커로 동시 처리하는 것이 필수 규칙(MUST)** — 각 워커가 개별 검증 후, 마지막에 폴더 전체 `--summary`로 일괄 집계
+- 사전 점검을 통과하면 **카피킬러 실제 검사까지 자동으로 진행** — 로그인은 사용자에게 핸드오버하고, 표절검사 + AI생성검사를 돌려 목표 미만이면 재수정·재검사 루프, 통과 시 결과확인서 PDF 2부(표절 + AI생성검사)를 받습니다.
 
 ## 들어 있는 파일
 
 ```
-copykiller-ai-reducer/
-├── SKILL.md                          # 스킬 본체 — 4단계 워크플로우 + 목표 조정 + 다중 병렬(MUST)
+copykiller-bypass/
+├── SKILL.md                          # 스킬 본체 — 4단계 워크플로우 + 목표 조정 + 다중 병렬(MUST) + 카피킬러 자동 검사 루프
 ├── README.md                         # 이 문서(설치·실행 안내)
 ├── references/
 │   └── citation-and-style-guide.md   # 인용·내주 표기 예시, 상투어·번역투 목록, 전/후 비교
@@ -18,7 +19,7 @@ copykiller-ai-reducer/
     └── preflight_check.py            # 사전 점검 CLI (Python 3.8+, 표준 라이브러리만)
 ```
 
-배포용 압축본은 `copykiller-ai-reducer-skill.zip`이며, 루트에 `copykiller-ai-reducer/` 폴더 하나가 들어 있습니다.
+배포용 압축본은 `copykiller-bypass.zip`이며, 루트에 `copykiller-bypass/` 폴더 하나가 들어 있습니다.
 
 ## 30초 요약 — 무엇을 하는 스킬인가
 
@@ -26,6 +27,7 @@ copykiller-ai-reducer/
 2. **인용/출처 내주 구조화** — 큰따옴표 직접 인용 바로 뒤에 `(저자, 연도)` 내주를 붙여 카피킬러의 `인용/출처 포함 문장 제외`가 작동하게 만들고, 인용 비중을 목표에 맞춘 권장 구간(기본 30~35%)으로 맞춥니다.
 3. **비인용 본문 다듬기** — AI 상투어·번역투(`~을 통해`, `결론적으로`, `중요한 역할을 한다`, `~라는 점에서 의의를 가진다` 등) 제거, 기계적 대칭 해체, 구체적 장면·수치·고유명사 선두 배치.
 4. **재검증·출력** — 다시 점검해 통과 준비 완료를 확인하고, 수정본 파일과 점검표를 냅니다.
+5. **카피킬러 자동 검사·재수정 루프** — 브라우저로 카피킬러에 접속해(로그인이 풀려 있으면 로그인 화면을 열어 둔 채 사용자에게 직접 로그인을 요청) 표절검사 + AI생성검사를 실행합니다. AI 작성률이 목표 % 미만이면 통과로 보고 표절·AI생성검사 상세 결과확인서 PDF 2부를 받고, 목표 % 이상이면 AI 의심 블록을 다시 다듬어 재검사하는 루프를 돕니다(2~3회 연속 정체 시 사용자에게 보고).
 
 > 실제 AI 작성률은 카피킬러 검사 후에만 확정됩니다. 이 스킬의 사전 점검은 '준비 상태' 판정이며 점수를 보장하지 않습니다.
 
@@ -37,39 +39,39 @@ copykiller-ai-reducer/
 
 ```bash
 mkdir -p ~/.agents/skills
-git clone https://github.com/devparkjiwon/copykiller-bypass.git ~/.agents/skills/copykiller-ai-reducer
+git clone https://github.com/devparkjiwon/copykiller-bypass.git ~/.agents/skills/copykiller-bypass
 # 확인: SKILL.md가 스킬 폴더 바로 아래에 있어야 합니다
-ls ~/.agents/skills/copykiller-ai-reducer/SKILL.md
+ls ~/.agents/skills/copykiller-bypass/SKILL.md
 ```
 
-업데이트할 때는 `git -C ~/.agents/skills/copykiller-ai-reducer pull` 한 줄이면 됩니다.
+업데이트할 때는 `git -C ~/.agents/skills/copykiller-bypass pull` 한 줄이면 됩니다.
 
 ### 방법 2 — ZIP 압축본으로 설치
 
 ```bash
 mkdir -p ~/.agents/skills
-# 저장소에서 copykiller-ai-reducer-skill.zip 을 내려받은 뒤:
-unzip copykiller-ai-reducer-skill.zip -d ~/.agents/skills/
+# 저장소에서 copykiller-bypass.zip 을 내려받은 뒤:
+unzip copykiller-bypass.zip -d ~/.agents/skills/
 # 확인: SKILL.md가 한 단계 안에 있어야 합니다
-ls ~/.agents/skills/copykiller-ai-reducer/SKILL.md
+ls ~/.agents/skills/copykiller-bypass/SKILL.md
 ```
 
 - 구버전 Codex는 `~/.codex/skills/`도 읽습니다(현재 문서 기준 권장 위치는 `~/.agents/skills/`).
-- 압축을 푼 뒤 `copykiller-ai-reducer/copykiller-ai-reducer/`처럼 이중 폴더가 생기지 않았는지 확인하세요.
+- 압축을 푼 뒤 `copykiller-bypass/copykiller-bypass/`처럼 이중 폴더가 생기지 않았는지 확인하세요.
 
 ### 프로젝트(저장소) 스킬
 
 ```bash
-git clone https://github.com/devparkjiwon/copykiller-bypass.git .agents/skills/copykiller-ai-reducer
-# 또는 zip: mkdir -p .agents/skills && unzip copykiller-ai-reducer-skill.zip -d .agents/skills/
+git clone https://github.com/devparkjiwon/copykiller-bypass.git .agents/skills/copykiller-bypass
+# 또는 zip: mkdir -p .agents/skills && unzip copykiller-bypass.zip -d .agents/skills/
 ```
 
 ### 실행
 
-Codex를 열고 `/skills`에서 `copykiller-ai-reducer`가 보이는지 확인한 뒤:
+Codex를 열고 `/skills`에서 `copykiller-bypass`가 보이는지 확인한 뒤:
 
 ```
-$copykiller-ai-reducer 내 에세이.md를 카피킬러 AI 작성률 30% 미만으로 다듬어줘
+$copykiller-bypass 내 에세이.md를 카피킬러 AI 작성률 30% 미만으로 다듬어줘
 ```
 
 스킬 이름을 부르지 않아도 "카피킬러 AI 작성률 30% 미만으로 이 원고 다듬어줘"처럼 요청하면 설명을 보고 자동으로 선택될 수 있습니다.
@@ -78,13 +80,13 @@ $copykiller-ai-reducer 내 에세이.md를 카피킬러 AI 작성률 30% 미만�
 
 ```bash
 # 한 편
-python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py 원고.md
-python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py 원고.docx --json
+python3 ~/.agents/skills/copykiller-bypass/scripts/preflight_check.py 원고.md
+python3 ~/.agents/skills/copykiller-bypass/scripts/preflight_check.py 원고.docx --json
 # 목표 AI 작성률 지정
-python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py 원고.md --target-ai 20
+python3 ~/.agents/skills/copykiller-bypass/scripts/preflight_check.py 원고.md --target-ai 20
 # 여러 편 · 폴더 · 글롭 일괄 점검 (요약 테이블)
-python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py "essays/*.md" --target-ai 30 --summary
-python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py essays/ --target-ai 20 --summary
+python3 ~/.agents/skills/copykiller-bypass/scripts/preflight_check.py "essays/*.md" --target-ai 30 --summary
+python3 ~/.agents/skills/copykiller-bypass/scripts/preflight_check.py essays/ --target-ai 20 --summary
 ```
 
 지원 형식: `.md` `.txt` `.docx` `.hwpx` (구형 `.hwp`는 한글에서 `다른 이름으로 저장 → HWPX(*.hwpx)` 또는 DOCX로 저장)
@@ -98,20 +100,20 @@ python3 ~/.agents/skills/copykiller-ai-reducer/scripts/preflight_check.py essays
 ### 방법 A — ChatGPT 스킬로 업로드 (한 번만 해 두면 끝)
 
 1. ChatGPT 사이드바에서 **Plugins → Skills 탭 → Add → Upload from your computer**를 엽니다.
-2. `copykiller-ai-reducer-skill.zip`을 올립니다(`copykiller-ai-reducer/` 폴더 하나가 루트인 ZIP).
-3. 업로드 스캔이 끝나면 사용 가능해집니다. 채팅에서 `@copykiller-ai-reducer`로 호출하거나 아래 **한 줄 명령**을 닷에게 보냅니다.
+2. `copykiller-bypass.zip`을 올립니다(`copykiller-bypass/` 폴더 하나가 루트인 ZIP).
+3. 업로드 스캔이 끝나면 사용 가능해집니다. 채팅에서 `@copykiller-bypass`로 호출하거나 아래 **한 줄 명령**을 닷에게 보냅니다.
 
 > 참고: Skills 메뉴와 업로드 가능 여부는 요금제·워크스페이스 설정에 따라 다를 수 있습니다. 메뉴가 없거나 업로드가 안 되면 방법 B를 쓰세요.
 
 ### 방법 B — 닷에게 스킬 파일을 직접 주고 실행 (설정 없이 바로)
 
-1. 닷과의 대화에 `copykiller-ai-reducer-skill.zip`(또는 `SKILL.md`·`references/`·`scripts/` 파일들)과 **원고 파일**을 함께 첨부합니다.
+1. 닷과의 대화에 `copykiller-bypass.zip`(또는 `SKILL.md`·`references/`·`scripts/` 파일들)과 **원고 파일**을 함께 첨부합니다.
 2. 처음 한 번은 아래 **① 스킬 학습 프롬프트**를 보내고, 그다음부터 **② 한 줄 명령**만 보냅니다.
 
 **① 스킬 학습시키기 (최초 1회)**
 
 ```
-첨부한 파일들은 '카피킬러 AI 작성률 감축' 스킬(copykiller-ai-reducer)이야.
+첨부한 파일들은 '카피킬러 AI 작성률 감축' 스킬(copykiller-bypass)이야.
 SKILL.md를 읽고 references/citation-and-style-guide.md와 scripts/preflight_check.py 사용법까지 이해해.
 지금부터 내 원고를 다듬을 때 이 스킬의 4단계 절차를 그대로 따라줘.
 2편 이상을 한 번에 주면 파일별 병렬 워커로 동시에 처리하는 필수 규칙(4장)도 지켜.
@@ -122,41 +124,74 @@ SKILL.md를 읽고 references/citation-and-style-guide.md와 scripts/preflight_c
 **② 다음부터는 이 한 줄**
 
 ```
-@copykiller-ai-reducer 첨부한 원고를 카피킬러 AI 작성률 30% 미만으로 다듬어줘. 사전 점검 → 인용·내주 정리(인용 비중 30~35%) → 비인용 본문 문체 다듬기 → 재점검까지 한 번에 끝내고, 수정본 파일과 점검표를 같이 줘.
+@copykiller-bypass 첨부한 원고를 카피킬러 AI 작성률 30% 미만으로 다듬어줘. 사전 점검 → 인용·내주 정리(인용 비중 30~35%) → 비인용 본문 문체 다듬기 → 재점검까지 한 번에 끝내고, 수정본 파일과 점검표를 같이 줘.
 ```
 
 `@` 호출이 안 되면:
 
 ```
-첨부한 원고에 copykiller-ai-reducer 스킬을 적용해. AI 작성률 30% 미만 목표로 SKILL.md 절차대로 사전 점검 → 인용·내주 정리(인용 비중 30~35%) → 비인용 본문 문체 다듬기 → 재점검까지 한 번에 끝내고, 수정본 파일과 점검표를 줘.
+첨부한 원고에 copykiller-bypass 스킬을 적용해. AI 작성률 30% 미만 목표로 SKILL.md 절차대로 사전 점검 → 인용·내주 정리(인용 비중 30~35%) → 비인용 본문 문체 다듬기 → 재점검까지 한 번에 끝내고, 수정본 파일과 점검표를 줘.
 ```
 
 ### 방법 C — 내 컴퓨터의 로컬 스킬로 쓰기
 
 닷은 연결된 컴퓨터의 로컬 스킬을 쓸 수 있습니다.
 
-1. 그 컴퓨터의 `~/.agents/skills/copykiller-ai-reducer/`에 clone 또는 압축을 풉니다(Codex와 같은 위치).
+1. 그 컴퓨터의 `~/.agents/skills/copykiller-bypass/`에 clone 또는 압축을 풉니다(Codex와 같은 위치).
 2. ChatGPT 데스크톱 앱 → 닷 프로필 → **Computers → Your computer → Allow access**로 연결합니다(그 컴퓨터에서 ChatGPT 앱이 켜져 있어야 함).
-3. 닷 대화에서: `내 컴퓨터의 copykiller-ai-reducer 스킬로 ~/Documents/에세이.docx를 AI 작성률 30% 미만으로 다듬어줘.`
+3. 닷 대화에서: `내 컴퓨터의 copykiller-bypass 스킬로 ~/Documents/에세이.docx를 AI 작성률 30% 미만으로 다듬어줘.`
 
 > 닷츠 관련 메뉴 이름과 동작은 OpenAI 도움말을 따랐습니다. 계정·요금제·앱 버전에 따라 화면이 다를 수 있습니다.
 
 ---
 
-## 3. 한 줄 명령 모음 (복사해서 쓰기)
+## 3. 피클(Pickle)에서 사용하기
+
+피클은 대화로 일을 맡기는 개인 비서 앱입니다. 따로 설치하지 않고 피클 채팅에서 이 저장소를 불러 스킬을 실행할 수 있습니다. 아래 두 방법 중 편한 쪽을 쓰세요.
+
+### 방법 1 — GitHub 링크 전달
+피클 채팅에 저장소 주소를 붙여 넣고, 아래 한 줄 프롬프트를 보내면 피클이 `SKILL.md`와 `scripts/preflight_check.py`를 내려받아 그대로 실행합니다.
+
+- 저장소: `https://github.com/devparkjiwon/copykiller-bypass`
+
+**피클용 한 줄 프롬프트 — 단일 원고**
+
+```
+이 저장소(copykiller-bypass) 스킬 참고해서 첨부한 원고 AI 작성률 30% 미만으로 다듬고, 카피킬러 로그인 화면 띄워 주면 내가 로그인할 테니까 검사·결과확인서 PDF까지 받아 줘.
+```
+
+**피클용 한 줄 프롬프트 — 다중 병렬 + 목표 % 지정**
+
+```
+이 저장소(copykiller-bypass) 스킬대로 이 파일들 전부 병렬로 AI 작성률 20% 미만 맞춰서 카피킬러 검사까지 돌리고 결과확인서 PDF 모아 줘.
+```
+
+### 방법 2 — ZIP 첨부
+`copykiller-bypass.zip`과 원고 파일을 피클 채팅에 함께 첨부하고, 위와 같은 한 줄 프롬프트를 보냅니다.
+
+### 피클과 진행하는 순서
+1. 피클이 원고를 읽고 `preflight_check.py`로 사전 점검 → 인용·내주 보강과 비인용 본문 다듬기 → 재점검까지 진행합니다(2편 이상이면 병렬 처리).
+2. 사전 점검을 통과하면 카피킬러 사이트를 열어 검사할 준비를 합니다.
+3. 로그인이 풀려 있으면 피클이 카피킬러 로그인 화면을 열어 둔 채 사용자에게 직접 로그인을 요청합니다. 비밀번호를 채팅으로 보내지 않아도 됩니다.
+4. 로그인 후 표절검사·AI생성검사와 제외 설정을 확인해 검사를 돌리고, 목표 미만이면 다시 다듬어 재검사하는 루프를 돕니다.
+5. 목표를 달성하면 표절 상세 결과확인서 PDF와 AI생성검사 상세 결과확인서 PDF 2부를 받아 전달합니다.
+
+---
+
+## 4. 한 줄 명령 모음 (복사해서 쓰기)
 
 | 목적 | 한 줄 명령 |
 |---|---|
-| 기본(한 번에) | `@copykiller-ai-reducer 첨부한 원고를 카피킬러 AI 작성률 30% 미만으로 다듬어줘. 수정본 파일과 사전 점검표까지 한 번에 줘.` |
-| **원하는 % 조정** | `@copykiller-ai-reducer AI 작성률 20% 미만으로 낮춰 줘.` (목표 숫자대로 `--target-ai 20`, 인용 비중 35~40%, 다듬기 강화) / `… 15% 이하로 맞춰 줘.` / `… 40% 미만이면 돼.` |
-| **다중 병렬(10편 등)** | `@copykiller-ai-reducer 이 폴더의 에세이 10편 전부 병렬로 30% 미만 맞춰 줘. 파일마다 워커를 나눠 동시에 처리하고, 마지막에 폴더 전체 --summary로 한 번에 확인해 줘.` |
+| 기본(한 번에) | `@copykiller-bypass 첨부한 원고를 카피킬러 AI 작성률 30% 미만으로 다듬어줘. 수정본 파일과 사전 점검표까지 한 번에 줘.` |
+| **원하는 % 조정** | `@copykiller-bypass AI 작성률 20% 미만으로 낮춰 줘.` (목표 숫자대로 `--target-ai 20`, 인용 비중 35~40%, 다듬기 강화) / `… 15% 이하로 맞춰 줘.` / `… 40% 미만이면 돼.` |
+| **다중 병렬(10편 등)** | `@copykiller-bypass 이 폴더의 에세이 10편 전부 병렬로 30% 미만 맞춰 줘. 파일마다 워커를 나눠 동시에 처리하고, 마지막에 폴더 전체 --summary로 한 번에 확인해 줘.` |
 | 인용 비중 지정 | `… 인용 비중은 전체 글자 수의 30~35%로 맞춰줘.` |
 | 원문 텍스트를 함께 줄 때 | `첨부한 원문 텍스트에서만 인용해줘. 원문에 없는 문장은 인용하지 마.` |
 | 원문이 없을 때 | `원문이 없는 인용은 지어내지 말고 [인용 원문 확인 필요]로 표시해줘.` |
 | 사전 점검만 | `python3 scripts/preflight_check.py 첨부파일 돌려서 결과만 보여줘.` |
 | 폴더 일괄 점검 | `python3 scripts/preflight_check.py essays/ --target-ai 30 --summary` |
 | 재점검만 | `첨부한 수정본에 preflight_check.py 다시 돌려서 판정만 알려줘.` |
-| 브라우저 검사까지 | `카피킬러 검사 설정에서 인용/출처 포함 문장 제외를 확인하고 검사해서 결과확인서 PDF까지 받아줘.` (로그인 필요) |
+| 브라우저 검사까지 | `카피킬러 로그인 화면 띄워 주면 내가 로그인할 테니까, 표절검사 + AI생성검사 돌리고 목표 미만이면 다시 다듬어서 결과확인서 PDF 2부 받아줘.` (로그인 핸드오버 필요) |
 
 ### 목표 %에 따른 인용 비중·다듬기 강도 (자동 산출)
 
@@ -186,7 +221,35 @@ SKILL.md를 읽고 references/citation-and-style-guide.md와 scripts/preflight_c
 
 ---
 
-## 4. 사전 점검 스크립트 사용법
+## 5. 카피킬러 실제 검사 자동 루프 (사전 점검 통과 후)
+
+`preflight_check.py`가 `READY` 또는 `READY_WITH_NOTES`를 내면 사전 점검에서 멈추지 않고, 브라우저에서 실제 카피킬러 검사까지 진행합니다. 상세 절차는 `SKILL.md` 5장에 있습니다.
+
+### 5.1 접속·로그인 핸드오버
+- 사용자의 카피킬러 사이트에 접속합니다. 학교·기관 포털과 연동된 카피킬러를 쓰면 그 경로로, 아니면 카피킬러 일반 사이트로 갑니다.
+- 저장된 로그인 세션이 살아 있으면 그대로 이어갑니다.
+- 로그인이 풀려 있으면 비밀번호를 추측하거나 채팅으로 평문 입력을 받지 않습니다. **로그인 화면을 열어 둔 채 사용자에게 직접 로그인(간편인증·2단계 인증 포함)을 요청**하고, 로그인이 확인된 뒤에만 다음 단계로 갑니다.
+
+### 5.2 자동 검사 실행
+- **`<문서 검사>`** 메뉴에서 **표절검사 + AI생성검사**를 모두 선택합니다.
+- 문서 유형은 사용자가 지정한 값(보통 과제물)을 따릅니다.
+- `인용/출처 포함 문장 제외`·`법령/경전 제외`·`목차/참고문헌 제외`가 켜져 있는지 확인합니다.
+- 수정본을 업로드합니다. 2편 이상이면 한 검사 그룹에 일괄 업로드하거나 파일별로 차례대로·병렬로 검사합니다.
+
+### 5.3 결과 판정과 목표 미달 시 자동 재수정 루프
+- 파일별 **AI 작성률**과 **표절률**을 함께 확인합니다.
+- AI 작성률이 목표 % 미만이면 통과입니다.
+- 목표 % 이상이면 상세 결과확인서의 AI 의심 블록(색칠된 부분)을 보고 비인용 문장을 다시 다듬고, 부족한 인용·내주를 보강한 뒤 `preflight_check.py`로 재검증하고 카피킬러로 재검사합니다. 목표를 달성할 때까지 반복합니다.
+- 재검사 2~3회 연속 점수가 거의 움직이지 않으면 무한 반복하지 않고, 현황과 선택지(목표 조정, 인용 비중 상향, 중단 등)를 사용자에게 보고합니다.
+
+### 5.4 통과 시 결과확인서 PDF 저장
+목표를 달성하면 아래 **두 PDF를 모두** 내려받아 파일별로 정리해 전달합니다.
+- **표절 상세 결과확인서 PDF**
+- **AI생성검사 상세 결과확인서 PDF**
+
+---
+
+## 6. 사전 점검 스크립트 사용법
 
 ```bash
 python3 scripts/preflight_check.py [옵션] PATH [PATH ...]
@@ -280,7 +343,7 @@ essay_03.md |  2,990 | 35.8% |    0 |      0 | △ 통과(주의)
 - 입력 2개 이상이거나 `--summary`·`--detail`과 함께 `--json`:
   ```json
   {
-    "tool": "copykiller-ai-reducer/preflight_check.py",
+    "tool": "copykiller-bypass/preflight_check.py",
     "version": "2.0.0",
     "target_ai_pct": 30.0,
     "polish_intensity": "표준",
@@ -292,7 +355,7 @@ essay_03.md |  2,990 | 35.8% |    0 |      0 | △ 통과(주의)
 
 ---
 
-## 5. 어디까지 믿을 수 있나 (검증 범위)
+## 7. 어디까지 믿을 수 있나 (검증 범위)
 
 이 스킬의 규칙은 한국어 에세이 10편(각 2,900자 내외)을 카피킬러(과제물 모드, `인용/출처 포함 문장 제외` 설정)로 반복 검사한 결과에서 나왔습니다.
 
@@ -307,11 +370,13 @@ essay_03.md |  2,990 | 35.8% |    0 |      0 | △ 통과(주의)
 
 ---
 
-## 6. 주의
+## 8. 주의
 
 - **인용은 실제 원문만.** 출처·연도를 지어내지 마세요. 불확실한 인용은 `[인용 원문 확인 필요]`로 표시합니다.
 - 과제·대회·기관의 인용·AI 활용 규정을 확인하고 허용 범위에서 사용하세요.
 - 원본 파일은 덮어쓰지 말고 수정본을 새 파일(`<원본이름>_reduced.<확장자>`)로 저장하세요.
 - 구형 `.hwp`(바이너리)는 스크립트가 읽지 못합니다. 한글에서 `다른 이름으로 저장 → HWPX(*.hwpx)` 또는 DOCX로 저장하세요.
 - 실제 카피킬러 검사 시 `인용/출처 포함 문장 제외` 설정이 켜져 있어야 내주 붙은 인용이 제외됩니다.
+- 카피킬러 자동 검사 시 표절검사와 AI생성검사를 **둘 다** 켜고, 로그인은 채팅으로 비밀번호를 보내지 말고 로그인 화면에서 직접 하세요(로그인 화면을 열어 두고 요청).
+- 통과하면 표절 상세 결과확인서 PDF와 AI생성검사 상세 결과확인서 PDF를 **모두** 받아 두세요.
 - 폴더 스캔은 폴더 안의 지원 파일을 모두 읽으므로, 원본과 수정본은 다른 폴더에 두고 점검하세요.
